@@ -1,0 +1,16 @@
+{
+  "name": "rollex",
+  "version": "0.2.0",
+  "description": "Bot de dados para Discord com a sintaxe e o comportamento do Rollem (Node.js + discord.js)",
+  "main": "bot/bot.js",
+  "type": "commonjs",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "discord.js": "^14.11.0",
+    "pg": "^8.16.3"
+  },
+  "scripts": {
+    "start": "node bot/bot.js",
+    "test": "node --test test/engine.test.js test/handle.test.js test/db.test.js"
+  }
+}
