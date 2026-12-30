@@ -3,6 +3,7 @@ const { Client, GatewayIntentBits, Partials, Events } = require('discord.js');
 const { loadEnv } = require('./env');
 const { processMessage } = require('./handle');
 const { splitMessage } = require('./split-message');
+const { ligarNbm } = require('./nbm');
 
 loadEnv();
 
@@ -45,6 +46,8 @@ client.on(Events.MessageCreate, async (message) => {
     console.error('Erro ao tratar mensagem:', err);
   }
 });
+
+ligarNbm(client);
 
 client.on(Events.Error, (err) => console.error('Erro do cliente:', err));
 client.once(Events.ClientReady, () => console.log(`Rollex online como ${client.user.tag}`));
