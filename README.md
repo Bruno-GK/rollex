@@ -72,6 +72,24 @@ await db.transaction(async client => {
 
 Valores sempre vão como parâmetros (`$1`), e nomes dinâmicos de tabela e coluna só passam se estiverem na lista permitida de `db.js`. Ids são `string`, porque um `discord_id` não cabe em `Number`. XP, PB, atributos, rank, cargo e status não passam pela escrita genérica: terão serviços próprios.
 
+## Cadastros do NBM no Discord
+
+Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga três comandos de barra, só no servidor da mesa. Sem um dos dois, ele continua sendo só o bot de dados.
+
+| Comando | Quem usa | O que faz |
+|---|---|---|
+| `/pessoa ver` | todos | mostra o cadastro; quem usa qualquer comando pela primeira vez é cadastrado sozinho |
+| `/pessoa cadastrar` · `editar` | mestre | cadastra outra pessoa; muda cargo, fase, limite de fichas e se está ativa |
+| `/ficha criar` · `ver` · `editar` | todos | ficha própria: nível 1, 10 PB, e os campos livres (história, aparência, músicas) |
+| `/ficha situacao` | mestre | muda status e visibilidade; ficha não é apagada |
+| `/cadastro listar` · `ver` · `criar` · `editar` · `apagar` | mestre | catálogos: magias, passivas, raças, itens, conquistas, eventos... |
+
+- **Primeiro mestre:** um administrador do servidor usa `/pessoa editar pessoa:@alguém cargo:mestre`. Depois, só mestre ou administrador muda cargo.
+- **Convite:** o bot precisa do escopo `applications.commands`, além de `bot`.
+- As respostas só aparecem para quem usou o comando, e toda alteração fica em `log_alteracoes`.
+- XP, PB, atributos, rank e karma ainda não mudam por comando: dependem dos serviços com as regras do jogo.
+- Para incluir um catálogo, descreva a tabela em `services/tabelas.js`; `npm run test:db` confere a descrição com o banco.
+
 ## Estrutura
 
 - `docs/MEMORIA_PROJETO.md` — estado compartilhado do que está implementado, pendente e planejado; agentes devem mantê-lo atualizado.
@@ -81,6 +99,8 @@ Valores sempre vão como parâmetros (`$1`), e nomes dinâmicos de tabela e colu
 - `roller/` — AST → resultado (rolagem, drop/keep, explosão, limites).
 - `formatter/` — resultado → texto no formato do Rollem.
 - `db.js` — conexão, consultas parametrizadas e transações do PostgreSQL do NBM.
+- `services/` — regras do NBM (pessoas, fichas, catálogos), sem depender do Discord.
+- `bot/nbm/` — comandos de barra do NBM: definição, telas e tratamento.
 - `scripts/verificar-banco.js` — confere a conexão e as tabelas (`npm run db:check`).
 - `bot/handle.js` — decide se uma mensagem é rolagem (sem depender do Discord, por isso é testável).
 - `bot/bot.js` — conexão com o Discord (intents, cargo de prefixo, envio da resposta).

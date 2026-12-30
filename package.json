@@ -11,8 +11,8 @@
   },
   "scripts": {
     "start": "node bot/bot.js",
-    "test": "node --test test/engine.test.js test/handle.test.js test/db.test.js",
-    "test:db": "node --test test/db.postgres.js",
+    "test": "node --test test/engine.test.js test/handle.test.js test/db.test.js test/nbm.test.js",
+    "test:db": "node --test test/db.postgres.js test/nbm.postgres.js",
     "db:check": "node scripts/verificar-banco.js"
   }
 }
