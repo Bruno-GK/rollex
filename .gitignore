@@ -1,2 +1,8 @@
 node_modules/
 .env
+
+# O repositório é público: o SQL e os documentos do NBM têm segredos da mesa.
+sql/
+nbm*.sql
+docs/DUVIDAS_NBM.md
+PROMPT_CLAUDE_CODE.md

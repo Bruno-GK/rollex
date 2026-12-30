@@ -5,14 +5,13 @@ Bot de dados para Discord que reproduz a sintaxe e o comportamento do [Rollem](h
 ## Como rodar
 
 1. Instale o [Node.js](https://nodejs.org) 18 ou superior e rode `npm install` na pasta do projeto.
-2. Para usar o banco, instale e inicie o PostgreSQL e defina `DATABASE_URL` no `.env` (veja `.env.example`).
+2. O banco só é necessário para o NBM; as rolagens funcionam sem ele. Veja [Banco de dados](#banco-de-dados-nbm).
 3. No [Discord Developer Portal](https://discord.com/developers/applications) → sua aplicação → **Bot**:
    - copie o **Token**;
    - ligue **Message Content Intent** (sem isso o bot não enxerga o texto das mensagens e nunca responde).
-4. Copie `.env.example` para `.env` e preencha `ROLLEX_TOKEN=` e `DATABASE_URL`. (Ou defina variáveis de ambiente: PowerShell `$env:ROLLEX_TOKEN="..."`, cmd `set ROLLEX_TOKEN=...`, Linux/macOS `export ROLLEX_TOKEN=...`.)
-5. Crie as tabelas com `node db.js`.
-6. Convite: **OAuth2 → URL Generator**, escopo `bot`, permissões **View Channels**, **Send Messages** e **Read Message History**.
-7. `npm start`. Para rodar os testes: `npm test`.
+4. Copie `.env.example` para `.env` e preencha `ROLLEX_TOKEN=`. (Ou defina variáveis de ambiente: PowerShell `$env:ROLLEX_TOKEN="..."`, cmd `set ROLLEX_TOKEN=...`, Linux/macOS `export ROLLEX_TOKEN=...`.)
+5. Convite: **OAuth2 → URL Generator**, escopo `bot`, permissões **View Channels**, **Send Messages** e **Read Message History**.
+6. `npm start`. Para rodar os testes: `npm test`.
 
 ## Quando o bot responde
 
@@ -47,31 +46,49 @@ Conversa comum é ignorada em silêncio. O Rollex responde à mensagem original 
 
 Dados descartados aparecem ~~riscados~~. Rolagens são processadas em lotes de 1.000, até 10.000 dados por expressão (somando termos e repetições); o limite evita consumo ilimitado de CPU/memória. O Discord ainda limita o tamanho da mensagem de resposta. Não são permitidos dados de 1 lado.
 
-## Banco de dados e fichas
+## Banco de dados (NBM)
 
-`db.js` centraliza SQL parametrizado para PostgreSQL. Os nomes de tabela e coluna dinâmica são validados por listas permitidas; valores são sempre enviados como parâmetros, não concatenados ao SQL.
+O banco é um PostgreSQL 16. O SQL que cria as tabelas não está neste repositório, que é público.
 
-As tabelas iniciais são `usuarios`, `personagens` e `status`. Cada personagem pertence a um usuário e possui uma linha de status. O índice parcial garante no máximo uma ficha ativa por usuário. `id_raca` foi deixado de fora nesta etapa porque a tabela `racas` ainda não faz parte das três tabelas solicitadas.
+1. Crie um banco vazio, por exemplo `nbm`, e rode nele o SQL do NBM. **Esse SQL apaga tudo o que houver no schema `public` do banco conectado.**
+2. Preencha `DATABASE_URL` no `.env`. Se a senha tiver caracteres como `@`, `:`, `/` ou `#`, codifique-os (`@` vira `%40`).
+3. Rode `npm run db:check`. Ele só lê: confere a conexão, a versão e as tabelas principais.
 
-Exemplos de uso:
+Para `npm run test:db`, crie um segundo banco com o mesmo SQL e preencha `DATABASE_URL_TESTE`. O `npm test` comum não precisa de banco.
 
 ```js
-const db = require('./db');
+const { getDb } = require('./db');
+const db = getDb(); // um pool por processo, aberto só no primeiro uso
 
-(async () => {
-  const ficha = await db.createCharacter(userId, { nome: 'Aventureira' }, {}, { active: true });
-  const fichas = await db.listCharacters({ userId });
-  const encontrada = await db.getCharacter(ficha.personagem.id);
-  await db.applyDamage(ficha.personagem.id, { pv: 4, pd: 2 });
-  await db.spendResources(ficha.personagem.id, { mana: 3, stamina: 1 });
-  await db.receiveBonusPoints(ficha.personagem.id, 2);
-  await db.upgradeAttributes(ficha.personagem.id, { corpo: 1, sorte: 1 });
-  await db.remove('personagens', ficha.personagem.id);
-  await db.close();
-})().catch(console.error);
+await db.query('SELECT nome FROM racas WHERE secreta = $1', ['N']);
+await db.list('personagens', { filtros: { id_usuario: idUsuario }, limit: 20 });
+
+// Dentro da transação, passe sempre o client: ou grava tudo, ou nada.
+await db.transaction(async client => {
+  await db.update('personagens', idPersonagem, { medo: 'Altura' }, client);
+  await client.query('INSERT INTO log_alteracoes (tabela, id_registro, acao) VALUES ($1, $2, $3)', ['personagens', idPersonagem, 'A']);
+});
 ```
 
-`createUserWithCharacter()` cria usuário, personagem e status atomicamente. `createCharacter()` cria personagem e status na mesma transação. `updateCharacter()` atualiza dados básicos e status juntos; `update()` continua disponível para alterações comuns. `find()` faz busca exata com filtros, `list()` pagina e `listCharacters()` pesquisa fichas com status. PBS custa 1 por ponto de corpo/agilidade/mente/carisma/alma/karma/magia_atributo/pactos, 2 por ponto de `vantagem_max` e 5 por ponto de sorte; `morte` não pode ser melhorada com PBS. Envie `senha` já protegida por hash; este módulo não faz autenticação nem hashing de senha.
+Valores sempre vão como parâmetros (`$1`), e nomes dinâmicos de tabela e coluna só passam se estiverem na lista permitida de `db.js`. Ids são `string`, porque um `discord_id` não cabe em `Number`. XP, PB, atributos, rank, cargo e status não passam pela escrita genérica: terão serviços próprios.
+
+## Cadastros do NBM no Discord
+
+Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga três comandos de barra, só no servidor da mesa. Sem um dos dois, ele continua sendo só o bot de dados.
+
+| Comando | Quem usa | O que faz |
+|---|---|---|
+| `/pessoa ver` | todos | mostra o cadastro; quem usa qualquer comando pela primeira vez é cadastrado sozinho |
+| `/pessoa cadastrar` · `editar` | mestre | cadastra outra pessoa; muda cargo, fase, limite de fichas e se está ativa |
+| `/ficha criar` · `ver` · `editar` | todos | ficha própria: nível 1, 10 PB, e os campos livres (história, aparência, músicas) |
+| `/ficha situacao` | mestre | muda status e visibilidade; ficha não é apagada |
+| `/cadastro listar` · `ver` · `criar` · `editar` · `apagar` | mestre | catálogos: magias, passivas, raças, itens, conquistas, eventos... |
+
+- **Primeiro mestre:** um administrador do servidor usa `/pessoa editar pessoa:@alguém cargo:mestre`. Depois, só mestre ou administrador muda cargo.
+- **Convite:** o bot precisa do escopo `applications.commands`, além de `bot`.
+- As respostas só aparecem para quem usou o comando, e toda alteração fica em `log_alteracoes`.
+- XP, PB, atributos, rank e karma ainda não mudam por comando: dependem dos serviços com as regras do jogo.
+- Para incluir um catálogo, descreva a tabela em `services/tabelas.js`; `npm run test:db` confere a descrição com o banco.
 
 ## Estrutura
 
@@ -81,8 +98,11 @@ const db = require('./db');
 - `parser/` — texto → AST (recursão descendente; o que sobra depois da expressão vira o rótulo).
 - `roller/` — AST → resultado (rolagem, drop/keep, explosão, limites).
 - `formatter/` — resultado → texto no formato do Rollem.
-- `db.js` — esquema inicial e operações parametrizadas do PostgreSQL para usuário, ficha e status.
+- `db.js` — conexão, consultas parametrizadas e transações do PostgreSQL do NBM.
+- `services/` — regras do NBM (pessoas, fichas, catálogos), sem depender do Discord.
+- `bot/nbm/` — comandos de barra do NBM: definição, telas e tratamento.
+- `scripts/verificar-banco.js` — confere a conexão e as tabelas (`npm run db:check`).
 - `bot/handle.js` — decide se uma mensagem é rolagem (sem depender do Discord, por isso é testável).
 - `bot/bot.js` — conexão com o Discord (intents, cargo de prefixo, envio da resposta).
-- `test/` — testes automatizados (`npm test`).
+- `test/` — testes automatizados (`npm test`; com PostgreSQL real, `npm run test:db`).
 - `main.js` e `data/guildPrefixes.json` são restos do protótipo e **não são usados** pelo bot.
