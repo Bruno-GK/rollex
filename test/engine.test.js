@@ -120,6 +120,41 @@ test('rótulo começando com operador vira rótulo (retrocesso)', () => {
   const p = parseLeading('d20 - dano');
   assert.strictEqual(p.label, '- dano');
 });
+test('porcentagem: aumenta, diminui e calcula uma parte', () => {
+  const casos = {
+    '200+10%': '220 ⟵ 200 + 10%',
+    '200-10%': '180 ⟵ 200 - 10%',
+    '200*10%': '20 ⟵ 200 * 10%',
+    '20% de 500': '100 ⟵ 20% de 500',
+    '20% de 500+50': '150 ⟵ 20% de 500 + 50',
+    '100+50+10%': '165 ⟵ 100 + 50 + 10%',
+    '100+10%+10%': '121 ⟵ 100 + 10% + 10%',
+    '200+12,5%': '225 ⟵ 200 + 12,5%',
+    '1000*1,1%': '11 ⟵ 1000 * 1,1%',
+    '55+10%': '60,5 ⟵ 55 + 10%',
+    '200/50%': '400 ⟵ 200 / 50%',
+    '200+(10%+5%)': '230 ⟵ 200 + (10% + 5%)',
+    '200+(5+5)%': '220 ⟵ 200 + (5 + 5)%',
+    '10%+5%': '15% ⟵ 10% + 5%',
+    '5%': '5% ⟵ 5%'
+  };
+  for (const [expr, esperado] of Object.entries(casos)) assert.strictEqual(line(expr), esperado);
+});
+test('porcentagem com dados e rótulo', () => {
+  assert.strictEqual(line('2d6+10+50% fogo', seq(6, 4)), "'fogo', 30 ⟵ [**6**, 4] 2d6 + 10 + 50%");
+  assert.strictEqual(line('50% de 2d6', seq(6, 4)), '5 ⟵ 50% de [**6**, 4] 2d6');
+  assert.strictEqual(line('2d6+50% de dano', seq(6, 4)), "'de dano', 15 ⟵ [**6**, 4] 2d6 + 50%");
+});
+test('porcentagem onde não faz sentido avisa em vez de dar um número errado', () => {
+  for (const e of ['1d100<=50%', '4d6>>50%', '4d6++50%']) {
+    assert.throws(() => evaluate(parseLeading(e).ast), /Porcentagem não funciona/);
+  }
+  assert.throws(() => evaluate(parseLeading('5/0%').ast), /Divisão por zero/);
+});
+test('% separado do número continua sendo rótulo', () => {
+  assert.strictEqual(parseLeading('d20+10 % dano').label, '% dano');
+  assert.strictEqual(parseLeading('d20 50% de chance').label, '50% de chance');
+});
 test('"3d6ish" não termina limpo', () => {
   assert.strictEqual(parseLeading('3d6ish').clean, false);
 });
