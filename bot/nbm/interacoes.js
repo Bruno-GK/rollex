@@ -12,21 +12,26 @@ const { RegraError, mensagemDeErro } = require('../../services/erros');
 const cadastro = require('../../services/cadastro');
 const pessoas = require('../../services/pessoas');
 const fichas = require('../../services/fichas');
+const recompensas = require('../../services/recompensas');
+const { lerDosCargos } = require('../../services/conquistas');
 const telas = require('./telas');
 
 const VALIDADE_MS = 30 * 60 * 1000;
 const HISTORIA = ['idade', 'origem', 'personalidade', 'defeito', 'medo'];
 const PREFIXO = 'nbm:';
+const MEMBRO_DESCONHECIDO = 10007; // código do Discord para quem não está no servidor
 
 function criarTratador({ db, guildId, agora = Date.now }) {
   // O customId do Discord tem só 100 caracteres, então o que o formulário ou o botão vai
   // fazer fica guardado aqui e o customId leva apenas o número desta anotação.
   const pendentes = new Map();
 
-  function anotar(interaction, dados) {
+  // `sufixo` separa dois botões da mesma mensagem.
+  function anotar(interaction, dados, sufixo = '') {
     for (const [token, p] of pendentes) if (p.expira < agora()) pendentes.delete(token);
-    pendentes.set(interaction.id, { ...dados, dono: interaction.user.id, expira: agora() + VALIDADE_MS });
-    return PREFIXO + interaction.id;
+    const token = interaction.id + sufixo;
+    pendentes.set(token, { ...dados, dono: interaction.user.id, expira: agora() + VALIDADE_MS });
+    return PREFIXO + token;
   }
 
   function retirar(interaction) {
@@ -202,6 +207,71 @@ function criarTratador({ db, guildId, agora = Date.now }) {
     return interaction.showModal(modal);
   }
 
+  // ---------- /entregar ----------
+  // Ler um membro por vez, direto do Discord, dispensa a Server Members Intent. Pedir essa
+  // permissão sem ela estar ligada no portal derrubaria o login do bot, e com ele as rolagens.
+  async function cargosDe(guild, discordId) {
+    try {
+      const membro = await guild.members.fetch({ user: discordId, force: true });
+      return membro.roles.cache.map(cargo => cargo.name);
+    } catch (error) {
+      if (error.code === MEMBRO_DESCONHECIDO) return null;
+      throw error;
+    }
+  }
+
+  async function tratarEntregar(interaction, sub) {
+    await adiar(interaction);
+    const { options, guild } = interaction;
+    const autor = await autorDe(interaction);
+    pessoas.exigirMestre(autor);
+    const escolhida = options.getString('ficha');
+    const ficha = escolhida ? await acharFicha(autor, escolhida) : null;
+
+    if (sub === 'conquistas') {
+      const lido = await lerDosCargos(db, autor, {
+        idFicha: ficha && ficha.id, cargosDoServidor: guild.roles.cache.map(cargo => cargo.name), buscarCargos: id => cargosDe(guild, id)
+      });
+      const entregas = lido.fichas.filter(f => f.novas.length).map(f => ({ id: f.id, nome: f.nome, conquistas: f.novas.map(c => c.id) }));
+      if (!entregas.length) return responder(interaction, telas.textoDosCargos(lido));
+      const comPremio = anotar(interaction, { acao: 'conquistas', entregas, comRecompensas: true }, ':premio');
+      const soRegistro = anotar(interaction, { acao: 'conquistas', entregas, comRecompensas: false }, ':registro');
+      const aviso = '\n\nSe o prêmio dessas conquistas já está somado na ficha, use **Só registrar**, para não dar em dobro. Nada foi gravado ainda.';
+      return responder(interaction, telas.textoDosCargos(lido) + aviso, {
+        components: [telas.botoes([comPremio, 'Entregar com recompensas', ButtonStyle.Success], [soRegistro, 'Só registrar'])]
+      });
+    }
+    if (sub === 'pendencias') {
+      const { pendencias, ate } = await recompensas.listarPendencias(db, autor, ficha.id);
+      const components = pendencias.length
+        ? [telas.botao(anotar(interaction, { acao: 'resolver', id: ficha.id, ate }), 'Já apliquei todas')] : undefined;
+      return responder(interaction, telas.textoDasPendencias(ficha.nome, pendencias), { components });
+    }
+    const entrega = { valor: options.getInteger('valor'), motivo: options.getString('motivo') };
+    if (sub === 'pb') return responder(interaction, telas.textoDoPb(await recompensas.givePb(db, autor, ficha.id, entrega)));
+    if (sub === 'mpb') return responder(interaction, telas.textoDoMpb(await recompensas.giveMpb(db, autor, ficha.id, entrega)));
+    return responder(interaction, telas.textoDoXp(await recompensas.giveXp(db, autor, ficha.id, {
+      ...entrega, sessao: options.getInteger('sessao'), streak: options.getBoolean('streak') || false
+    })));
+  }
+
+  // Cada ficha tem a própria transação: o erro em uma não desfaz nem esconde as outras.
+  async function entregarConquistas(interaction, p) {
+    const autor = await autorDe(interaction);
+    const textos = [];
+    for (const { id, nome, conquistas } of p.entregas) {
+      try {
+        textos.push(telas.textoDaEntrega(await recompensas.giveConquista(db, autor, id, conquistas, { comRecompensas: p.comRecompensas })));
+      } catch (error) {
+        const mensagem = mensagemDeErro(error);
+        if (!mensagem) console.error('Erro ao entregar conquistas:', error.message);
+        textos.push(`⚠️ **${nome}**: nada foi gravado. ${mensagem || 'Veja o console do bot.'}`);
+      }
+    }
+    const titulo = p.comRecompensas ? 'Conquistas entregues' : 'Conquistas registradas, sem recompensa';
+    return responder(interaction, `## ${titulo}\n${textos.join('\n')}`);
+  }
+
   // ---------- formulários e botões ----------
   async function tratarFormulario(interaction) {
     const textos = {};
@@ -244,6 +314,11 @@ function criarTratador({ db, guildId, agora = Date.now }) {
       return interaction.showModal(modal);
     }
     await adiar(interaction);
+    if (p.acao === 'conquistas') return entregarConquistas(interaction, p);
+    if (p.acao === 'resolver') {
+      await recompensas.resolverPendencias(db, await autorDe(interaction), p.id, p.ate);
+      return responder(interaction, 'Pendências marcadas como resolvidas.');
+    }
     await cadastro.apagar(db, await autorDe(interaction), p.tabela, p.chave);
     return responder(interaction, 'Registro apagado.');
   }
@@ -288,7 +363,7 @@ function criarTratador({ db, guildId, agora = Date.now }) {
     }
   }
 
-  const COMANDOS = { pessoa: tratarPessoa, ficha: tratarFicha, cadastro: tratarCadastro };
+  const COMANDOS = { pessoa: tratarPessoa, ficha: tratarFicha, cadastro: tratarCadastro, entregar: tratarEntregar };
 
   return async function tratar(interaction) {
     if (interaction.isAutocomplete()) {

@@ -54,4 +54,24 @@ const cadastro = comando('cadastro', 'Catálogos do NBM: magias, raças, itens..
     .addStringOption(o => o.setName('campo').setDescription('O que mudar').setRequired(true).setAutocomplete(true)))
   .addSubcommand(s => s.setName('apagar').setDescription('Apaga um registro, depois de confirmar').addStringOption(tabela).addStringOption(registro));
 
-module.exports = [pessoa, ficha, cadastro].map(c => c.toJSON());
+const quantidade = (descricao, minimo) => o => o.setName('valor').setDescription(descricao).setRequired(true).setMinValue(minimo).setMaxValue(1000000);
+const motivo = o => o.setName('motivo').setDescription('Por que está entregando (fica no histórico)').setMaxLength(200);
+const fichaObrigatoria = o => opcaoFicha('Para qual ficha')(o).setRequired(true);
+
+const entregar = comando('entregar', 'Entrega XP, PB, MPB e conquistas (só mestre)')
+  .addSubcommand(s => s.setName('xp').setDescription('Dá XP; o multiplicador, os níveis e o PB dos níveis entram sozinhos')
+    .addStringOption(fichaObrigatoria)
+    .addIntegerOption(quantidade('XP antes do multiplicador', 1))
+    .addIntegerOption(o => o.setName('sessao').setDescription('Número da sessão, para o limite de XP').setRequired(true).setMinValue(1).setMaxValue(100000))
+    .addBooleanOption(o => o.setName('streak').setDescription('Está em streak? Soma 0,5 ao multiplicador'))
+    .addStringOption(motivo))
+  .addSubcommand(s => s.setName('pb').setDescription('Dá PB; valor negativo tira e pode deixar dívida')
+    .addStringOption(fichaObrigatoria).addIntegerOption(quantidade('Quantos PB', -1000000)).addStringOption(motivo))
+  .addSubcommand(s => s.setName('mpb').setDescription('Dá MPB; cada 10 viram 1 PB')
+    .addStringOption(fichaObrigatoria).addIntegerOption(quantidade('Quantos MPB (negativo desfaz uma entrega)', -1000000)).addStringOption(motivo))
+  .addSubcommand(s => s.setName('conquistas').setDescription('Lê os cargos do Discord e mostra as conquistas que faltam nas fichas')
+    .addStringOption(opcaoFicha('Só uma ficha (vazio = todas as ativas)')))
+  .addSubcommand(s => s.setName('pendencias').setDescription('Recompensas de conquista que o mestre precisa aplicar à mão')
+    .addStringOption(fichaObrigatoria));
+
+module.exports = [pessoa, ficha, cadastro, entregar].map(c => c.toJSON());

@@ -20,7 +20,7 @@ function ligarNbm(client, env = process.env) {
     try {
       // Registrar no servidor vale na hora; o registro global demora e apareceria em outros.
       await client.application.commands.set(comandos, guildId);
-      console.log('Cadastros do NBM ligados: /pessoa, /ficha e /cadastro.');
+      console.log('Cadastros do NBM ligados: /pessoa, /ficha, /cadastro e /entregar.');
     } catch (error) {
       console.error('Não consegui registrar os comandos do NBM. Confira o NBM_GUILD_ID e se o bot foi convidado com o escopo applications.commands:', error.message);
     }

@@ -7,6 +7,9 @@ const { converter, inteiro, decimal, data, simNao, texto } = require('../service
 const { filtrarParaLeitor } = require('../services/fichas');
 const pessoas = require('../services/pessoas');
 const cadastro = require('../services/cadastro');
+const calculos = require('../services/calculos');
+const recompensas = require('../services/recompensas');
+const { chaveDoNome, lerDosCargos } = require('../services/conquistas');
 const { ligarNbm } = require('../bot/nbm');
 const { criarTratador } = require('../bot/nbm/interacoes');
 const comandos = require('../bot/nbm/comandos');
@@ -25,6 +28,36 @@ test('converter aceita o formato brasileiro e recusa valor inválido', () => {
   assert.throws(() => converter(simNao('Secreta?'), 'talvez'), /aceita: S = sim, N = não/);
   assert.throws(() => converter(texto('Nome', { obrigatorio: true }), '  '), /Preencha/);
   assert.throws(() => converter(texto('Nome', { max: 3 }), 'abcd'), /até 3/);
+});
+
+test('calculos: PB por nível, multiplicador, níveis e troca de MPB', () => {
+  assert.deepEqual([5, 10, 14, 20, 21].map(calculos.pbDoNivel), [3, 5, 4, 6, 5]);
+  assert.strictEqual(calculos.multiplicadorXp({}), 10000);
+  assert.strictEqual(calculos.multiplicadorXp({ rank: '1.25', xpp: '5.00' }), 23000);
+  assert.strictEqual(calculos.multiplicadorXp({ streak: true }), 15000);
+  assert.strictEqual(calculos.xpFinal(100, 23000), 230);
+  assert.strictEqual(calculos.xpFinal(33, 12500), 41);
+  assert.deepEqual(calculos.somarXp({ nivel: 1, xp: 0 }, 3500), { nivel: 3, xp: 500, pb: 6 });
+  assert.deepEqual(calculos.somarXp({ nivel: 1, xp: 0 }, 999), { nivel: 1, xp: 999, pb: 0 });
+  assert.deepEqual(calculos.somarXp({ nivel: 1, xp: 0 }, 1000, 1), { nivel: 2, xp: 0, pb: 4 });
+  assert.deepEqual(calculos.somarMpb({ pb: 2, mpb: 7 }, 13), { pb: 4, mpb: 0 });
+  assert.deepEqual(calculos.somarMpb({ pb: 4, mpb: 0 }, -13), { pb: 2, mpb: 7 });
+  for (const errado of [0, 1.5, NaN, 1000001]) assert.throws(() => calculos.validarQuantidade(errado, { negativo: true }), /número inteiro/);
+  assert.throws(() => calculos.validarQuantidade(-1), /maior que zero/);
+});
+
+test('nome de cargo casa com conquista mesmo com enfeite, acento ou caixa diferente', () => {
+  assert.strictEqual(chaveDoNome('🏆 UM NÃO-LUGAR '), chaveDoNome('Um não lugar'));
+  assert.notStrictEqual(chaveDoNome('Halloween 2026'), chaveDoNome('Halloween 2027'));
+});
+
+test('jogador não entrega nada nem vê pendências', async () => {
+  for (const operacao of [
+    recompensas.giveXp(semBanco, jogador, '1', { valor: 10, sessao: 1 }), recompensas.givePb(semBanco, jogador, '1', { valor: 1 }),
+    recompensas.giveMpb(semBanco, jogador, '1', { valor: 1 }), recompensas.giveConquista(semBanco, jogador, '1', ['1']),
+    recompensas.listarPendencias(semBanco, jogador, '1'), recompensas.resolverPendencias(semBanco, jogador, '1', '1'),
+    lerDosCargos(semBanco, jogador, { cargosDoServidor: [], buscarCargos: async () => [] })
+  ]) await assert.rejects(operacao, /Só mestres/);
 });
 
 test('cada leitor recebe só o que pode ver da ficha', () => {
@@ -58,7 +91,7 @@ test('tabela, campo e chave fora da lista são recusados antes do SQL', async ()
 });
 
 test('os comandos têm os nomes esperados e nenhum passa do limite de escolhas', () => {
-  assert.deepEqual(comandos.map(c => c.name), ['pessoa', 'ficha', 'cadastro']);
+  assert.deepEqual(comandos.map(c => c.name), ['pessoa', 'ficha', 'cadastro', 'entregar']);
   for (const c of comandos) for (const s of c.options) for (const o of s.options || []) assert.ok((o.choices || []).length <= 25);
 });
 

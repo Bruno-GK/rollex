@@ -74,7 +74,7 @@ Valores sempre vão como parâmetros (`$1`), e nomes dinâmicos de tabela e colu
 
 ## Cadastros do NBM no Discord
 
-Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga três comandos de barra, só no servidor da mesa. Sem um dos dois, ele continua sendo só o bot de dados.
+Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga quatro comandos de barra, só no servidor da mesa. Sem um dos dois, ele continua sendo só o bot de dados.
 
 | Comando | Quem usa | O que faz |
 |---|---|---|
@@ -83,11 +83,16 @@ Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga três comandos de barr
 | `/ficha criar` · `ver` · `editar` | todos | ficha própria: nível 1, 10 PB, e os campos livres (história, aparência, músicas) |
 | `/ficha situacao` | mestre | muda status e visibilidade; ficha não é apagada |
 | `/cadastro listar` · `ver` · `criar` · `editar` · `apagar` | mestre | catálogos: magias, passivas, raças, itens, conquistas, eventos... |
+| `/entregar xp` · `pb` · `mpb` | mestre | entrega para uma ficha; o XP já aplica multiplicador, limite da sessão, níveis e o PB de cada nível |
+| `/entregar conquistas` | mestre | lê os cargos de cada pessoa e mostra as conquistas que faltam na ficha; nada é gravado antes de confirmar |
+| `/entregar pendencias` | mestre | recompensas de conquista que precisam ser aplicadas à mão |
 
+- **Conquistas:** o cargo precisa ter o mesmo nome da conquista no cadastro. Maiúsculas, acentos, espaços e emojis não importam.
 - **Primeiro mestre:** um administrador do servidor usa `/pessoa editar pessoa:@alguém cargo:mestre`. Depois, só mestre ou administrador muda cargo.
 - **Convite:** o bot precisa do escopo `applications.commands`, além de `bot`.
 - As respostas só aparecem para quem usou o comando, e toda alteração fica em `log_alteracoes`.
-- XP, PB, atributos, rank e karma ainda não mudam por comando: dependem dos serviços com as regras do jogo.
+- Atributos, rank e karma ainda não mudam por comando: dependem dos serviços com as regras do jogo.
+- O custo do nível está em `XP_POR_NIVEL`, em `services/calculos.js`, e precisa ser igual ao do CHECK de `personagens.xp` no banco.
 - Para incluir um catálogo, descreva a tabela em `services/tabelas.js`; `npm run test:db` confere a descrição com o banco.
 
 ## Estrutura
@@ -99,7 +104,7 @@ Com `DATABASE_URL` e `NBM_GUILD_ID` no `.env`, o bot liga três comandos de barr
 - `roller/` — AST → resultado (rolagem, drop/keep, explosão, limites).
 - `formatter/` — resultado → texto no formato do Rollem.
 - `db.js` — conexão, consultas parametrizadas e transações do PostgreSQL do NBM.
-- `services/` — regras do NBM (pessoas, fichas, catálogos), sem depender do Discord.
+- `services/` — regras do NBM (pessoas, fichas, catálogos, recompensas), sem depender do Discord.
 - `bot/nbm/` — comandos de barra do NBM: definição, telas e tratamento.
 - `scripts/verificar-banco.js` — confere a conexão e as tabelas (`npm run db:check`).
 - `bot/handle.js` — decide se uma mensagem é rolagem (sem depender do Discord, por isso é testável).

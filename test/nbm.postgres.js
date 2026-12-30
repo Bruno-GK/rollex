@@ -11,6 +11,7 @@ const { TABELAS, REFERENCIAS } = require('../services/tabelas');
 const cadastro = require('../services/cadastro');
 const pessoas = require('../services/pessoas');
 const fichas = require('../services/fichas');
+const recompensas = require('../services/recompensas');
 const { criarTratador } = require('../bot/nbm/interacoes');
 
 loadEnv();
@@ -179,15 +180,15 @@ test('ficha: criação, limites, campos livres e situação', async () => {
 // ---------- conversa completa com um Discord de mentira ----------
 let proximoId = 1;
 function interacao(quem, tipo, extra = {}) {
-  const { sub, opcoes = {}, customId, textos = {}, foco, admin = false, commandName } = extra;
+  const { sub, opcoes = {}, customId, textos = {}, foco, admin = false, commandName, guild } = extra;
   const i = {
-    id: String(proximoId++), guildId: GUILD, commandName, customId, deferred: false, enviados: [], modal: null,
+    id: String(proximoId++), guildId: GUILD, guild, commandName, customId, deferred: false, enviados: [], modal: null,
     user: { id: DISCORD[quem], username: quem, globalName: null, avatar: null, bot: false },
     memberPermissions: { has: () => admin },
     isAutocomplete: () => tipo === 'sugestao', isChatInputCommand: () => tipo === 'comando',
     isModalSubmit: () => tipo === 'formulario', isButton: () => tipo === 'botao',
     options: {
-      getSubcommand: () => sub, getString: n => opcoes[n] ?? null, getInteger: n => opcoes[n] ?? null,
+      getSubcommand: () => sub, getString: n => opcoes[n] ?? null, getInteger: n => opcoes[n] ?? null, getBoolean: n => opcoes[n] ?? null,
       getUser: n => opcoes[n] ?? null, get: n => (opcoes[n] === undefined ? null : { value: opcoes[n] }), getFocused: () => foco
     },
     fields: { getTextInputValue: n => textos[n] ?? '' },
@@ -255,5 +256,179 @@ test('bot: jogador cria a ficha, preenche a história e não vê o rank', async 
     assert.strictEqual(edicao.modal.components[0].components[0].value, 'Altura');
     const { sugestoes } = await rodar('outro', 'sugestao', { ...ficha('ver'), foco: { name: 'ficha', value: 'Herói' } });
     assert.deepEqual(sugestoes, []);
+  });
+});
+
+// ---------- recompensas ----------
+const lerFicha = async (db, id) => (await db.query('SELECT * FROM personagens WHERE id = $1', [id]))[0];
+const idDaConquista = async (db, nome) => (await db.query('SELECT id FROM conquistas WHERE nome = $1', [nome]))[0].id;
+async function novaConquista(db, nome, premios) {
+  const [{ id }] = await db.query("INSERT INTO conquistas (nome, tipo) VALUES ($1, 'C') RETURNING id", [nome]);
+  for (const [tipo, valor] of premios) await db.query('INSERT INTO conquista_recompensas (id_conquista, tipo, valor) VALUES ($1, $2, $3)', [id, tipo, valor]);
+  return id;
+}
+
+test('XP: níveis, PB, multiplicador, limite por sessão e log', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    const { id } = await fichas.criar(db, jogador, { nome: 'Herói' });
+    const r = await recompensas.giveXp(db, mestre, id, { valor: 3500, sessao: 1, motivo: 'Missão' });
+    assert.deepEqual([r.nivel, r.xp, r.pbGanho, r.pb], [3, 500, 6, 16]);
+    const log = await ultimoLog(db);
+    assert.deepEqual([log.id_registro, log.antes.nivel, log.depois.nivel, log.depois.entrega.final, log.depois.entrega.motivo], [id, 1, 3, 3500, 'Missão']);
+
+    await db.query("UPDATE personagens SET rank = 'B' WHERE id = $1", [id]);
+    const xpp = await novaConquista(db, 'XPP de teste', [['XPP', 5]]);
+    await recompensas.giveConquista(db, mestre, id, [xpp], { comRecompensas: false });
+    assert.strictEqual((await recompensas.giveXp(db, mestre, id, { valor: 10, sessao: 1 })).final, 23);
+    assert.strictEqual((await recompensas.giveXp(db, mestre, id, { valor: 10, sessao: 1, streak: true })).recebido, 3500 + 23 + 28);
+
+    const antes = await lerFicha(db, id);
+    await assert.rejects(recompensas.giveXp(db, mestre, id, { valor: 5000, sessao: 1 }), /limite de 10000 XP por sessão: a ficha já recebeu 3551/);
+    assert.deepEqual(await lerFicha(db, id), antes);
+    assert.strictEqual((await recompensas.giveXp(db, mestre, id, { valor: 10, sessao: 2 })).recebido, 23);
+    const lxs = await novaConquista(db, 'LXS de teste', [['LXS', 20000]]);
+    await recompensas.giveConquista(db, mestre, id, [lxs]);
+    assert.strictEqual((await recompensas.giveXp(db, mestre, id, { valor: 5000, sessao: 1 })).limite, 20000);
+
+    await assert.rejects(recompensas.giveXp(db, mestre, id, { valor: -5, sessao: 1 }), /maior que zero/);
+    await db.query("UPDATE personagens SET journey = 'S' WHERE id = $1", [id]);
+    await assert.rejects(recompensas.giveXp(db, mestre, id, { valor: 5, sessao: 3 }), /Journey/);
+  });
+});
+
+test('XP: Humano ganha 1 PB a mais por nível, e o próximo rank só gera aviso', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    const humano = (await fichas.listarRacas(db, jogador, 'Humano'))[0];
+    const { id } = await fichas.criar(db, jogador, { nome: 'Herói', raca: humano.id });
+    const r = await recompensas.giveXp(db, mestre, id, { valor: 6000, sessao: 1 });
+    assert.deepEqual([r.nivel, r.xp, r.pbGanho, r.ranks], [4, 0, 12, ['E']]);
+    assert.strictEqual((await lerFicha(db, id)).rank, null);
+  });
+});
+
+test('XP: banco com o limite antigo é recusado com explicação', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    const { id } = await fichas.criar(db, jogador, { nome: 'Herói' });
+    await db.query('ALTER TABLE personagens DROP CONSTRAINT ck_personagens_xp');
+    await assert.rejects(recompensas.giveXp(db, mestre, id, { valor: 5, sessao: 1 }), /outro custo de nível/);
+  });
+});
+
+test('PB e MPB: dívida, troca de 10 por 1 e desfazer', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    const { id } = await fichas.criar(db, jogador, { nome: 'Herói' });
+    assert.strictEqual((await recompensas.givePb(db, mestre, id, { valor: -15 })).pb, -5);
+    let r = await recompensas.giveMpb(db, mestre, id, { valor: 27 });
+    assert.deepEqual([r.pb, r.mpb], [-3, 7]);
+    r = await recompensas.giveMpb(db, mestre, id, { valor: -27 });
+    assert.deepEqual([r.pb, r.mpb], [-5, 0]);
+    await assert.rejects(recompensas.givePb(db, mestre, id, { valor: 0 }), /diferente de zero/);
+    await assert.rejects(recompensas.givePb(db, mestre, '999999999', { valor: 1 }), /não encontrada/);
+  });
+});
+
+test('conquista: aplica, não duplica, guarda pendência e desfaz tudo se falhar', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    const { id } = await fichas.criar(db, jogador, { nome: 'Herói' });
+    const c = await novaConquista(db, 'Prêmios de teste', [['PB', 4], ['VTG', 2], ['VTL', 2], ['XP', 200], ['PBCM', 5], ['NOVO', 1], ['LPACTO', null]]);
+    await db.query("INSERT INTO personagem_pactos (id_personagem, descricao) VALUES ($1, 'x')", [id]);
+    const r = await recompensas.giveConquista(db, mestre, id, [c]);
+    assert.deepEqual([r.pb, r.vantagem_atual, r.vantagem_max], [14, 4, 4]);
+    assert.deepEqual((await db.query('SELECT ativo FROM personagem_pactos WHERE id_personagem = $1', [id]))[0].ativo, 'N');
+    const { pendencias, ate } = await recompensas.listarPendencias(db, mestre, id);
+    assert.deepEqual(pendencias.map(p => p.tipo), ['XP', 'PBCM', 'NOVO']);
+
+    assert.deepEqual((await recompensas.giveConquista(db, mestre, id, [c])).entregues, []);
+    assert.strictEqual((await lerFicha(db, id)).pb, 14);
+
+    const cheia = await novaConquista(db, 'Vantagem cheia', [['VTG', 1]]);
+    await recompensas.giveConquista(db, mestre, id, [cheia]);
+    await recompensas.resolverPendencias(db, mestre, id, ate);
+    assert.deepEqual((await recompensas.listarPendencias(db, mestre, id)).pendencias.map(p => p.conquista), ['Vantagem cheia']);
+
+    const [{ id: magia }] = await db.query("INSERT INTO magias (nome, raridade) VALUES ('M', 'C') RETURNING id");
+    await db.query('INSERT INTO personagem_magias (id_personagem, id_magia) VALUES ($1, $2)', [id, magia]);
+    await recompensas.giveConquista(db, mestre, id, [await novaConquista(db, 'CM de teste', [['PBCM', 5]])]);
+    assert.strictEqual((await db.query('SELECT pb_investidos FROM personagem_magias WHERE id_personagem = $1', [id]))[0].pb_investidos, 5);
+
+    const boa = await novaConquista(db, 'Desfeita', [['PB', 9]]);
+    await assert.rejects(recompensas.giveConquista(db, mestre, id, [boa, '999999999']), /não existe mais/);
+    assert.strictEqual((await lerFicha(db, id)).pb, 14);
+    assert.deepEqual(await db.query('SELECT 1 FROM personagem_conquistas WHERE id_conquista = $1', [boa]), []);
+  });
+});
+
+test('duas entregas ao mesmo tempo na mesma ficha não se atropelam', async () => {
+  // Precisa de conexões de verdade, então aqui os dados são gravados e apagados no fim.
+  const db = createDb(pool);
+  const [mestre] = await db.query("INSERT INTO usuarios (discord_id, nome, cargo) VALUES (900719925474099399, 'Simultâneo', 'M') RETURNING *");
+  const [{ id }] = await db.query("INSERT INTO personagens (id_usuario, tipo, nome) VALUES ($1, 'P', 'Simultâneo') RETURNING id", [mestre.id]);
+  try {
+    const conquista = await idDaConquista(db, 'Primeiros Passos'); // dá 1 PB
+    await Promise.all([1, 2, 3, 4].map(() => recompensas.giveMpb(db, mestre, id, { valor: 5 })));
+    await Promise.all([1, 2].map(() => recompensas.giveConquista(db, mestre, id, [conquista])));
+    const xp = await Promise.allSettled([1, 2].map(() => recompensas.giveXp(db, mestre, id, { valor: 6000, sessao: 1 })));
+    assert.deepEqual(xp.map(r => r.status).sort(), ['fulfilled', 'rejected']); // juntas passariam de 10.000
+    const ganho = xp.find(r => r.value).value.pbGanho;
+    const ficha = await lerFicha(db, id);
+    assert.deepEqual([ficha.pb, ficha.mpb], [2 + 1 + ganho, 0]);
+  } finally {
+    await db.query('DELETE FROM log_alteracoes WHERE id_usuario = $1', [mestre.id]);
+    await db.query('DELETE FROM personagens WHERE id = $1', [id]);
+    await db.query('DELETE FROM usuarios WHERE id = $1', [mestre.id]);
+  }
+});
+
+test('bot: lê conquistas dos cargos, confirma por botão e lista pendências', async () => {
+  await emRollback(async db => {
+    const { mestre, jogador } = await pessoasDeTeste(db);
+    // As fichas de teste do banco saem da frente: aqui só interessa a do jogador.
+    await db.query("UPDATE personagens SET status = 'R' WHERE tipo = 'P'");
+    await pessoas.editar(db, mestre, jogador.id, { fichas_max: '3' });
+    const antiga = await fichas.criar(db, jogador, { nome: 'Antiga' });
+    await recompensas.giveConquista(db, mestre, antiga.id, [await idDaConquista(db, 'Combeiro')]);
+    await fichas.mudarSituacao(db, mestre, antiga.id, { status: 'M' });
+    const { id } = await fichas.criar(db, jogador, { nome: 'Nova' });
+    await fichas.criar(db, mestre, { nome: 'Do mestre' });
+
+    const colecao = nomes => ({ cache: { map: f => nomes.map(name => f({ name })) } });
+    const cargos = ['🏆 PRIMEIROS PASSOS', 'Bem vindo ao NBM', 'Combeiro', 'Moderador'];
+    const guild = {
+      roles: colecao(cargos),
+      members: { fetch: async ({ user, force }) => {
+        assert.ok(force);
+        if (user !== DISCORD.jogador) throw Object.assign(new Error('Unknown Member'), { code: 10007 });
+        return { roles: colecao(cargos) };
+      } }
+    };
+    const tratar = criarTratador({ db, guildId: GUILD });
+    const rodar = async (...args) => { const i = interacao(...args); await tratar(i); return i; };
+    const texto = i => i.enviados.map(m => m.content).join('');
+    const entregar = (sub, opcoes = {}) => ({ commandName: 'entregar', sub, opcoes, guild });
+
+    assert.match(texto(await rodar('jogador', 'comando', entregar('conquistas'))), /Só mestres/);
+    const lida = await rodar('mestre', 'comando', entregar('conquistas'));
+    assert.match(texto(lida), /\*\*Do mestre\*\* \(mestre\): a pessoa não está no servidor/);
+    assert.match(texto(lida), /\*\*Nova\*\* \(jogador\): Bem-vindo Ao NBM!, Primeiros Passos\.\n- Fora da entrega[^\n]*Combeiro/);
+    assert.strictEqual((await lerFicha(db, id)).pb, 10);
+    const [premio, registro] = lida.enviados.at(-1).components[0].toJSON().components.map(b => b.custom_id);
+    assert.match(texto(await rodar('jogador', 'botao', { customId: premio })), /expirou/);
+    assert.match(texto(await rodar('mestre', 'botao', { customId: premio })), /\*\*PB:\*\* 11[\s\S]*Pendente: CARGO \(Jogadores\)/);
+    assert.match(texto(await rodar('mestre', 'botao', { customId: registro })), /já tinha todas/);
+    assert.match(texto(await rodar('mestre', 'comando', entregar('conquistas', { ficha: id }))), /\*\*Nova\*\* \(jogador\): nada novo/);
+
+    const lista = await rodar('mestre', 'comando', entregar('pendencias', { ficha: id }));
+    const { custom_id: customId } = lista.enviados.at(-1).components[0].toJSON().components[0];
+    await rodar('mestre', 'botao', { customId });
+    assert.match(texto(await rodar('mestre', 'comando', entregar('pendencias', { ficha: id }))), /não tem recompensa pendente/);
+
+    assert.match(texto(await rodar('mestre', 'comando', entregar('xp', { ficha: id, valor: 1000, sessao: 1, streak: true }))), /1500 XP\*\* \(1000 × 1,5\)[\s\S]*1 → 2[\s\S]*500\/2000/);
+    assert.match(texto(await rodar('mestre', 'comando', entregar('pb', { ficha: id, valor: -20 }))), /-20 PB[\s\S]*dívida/);
+    assert.match(texto(await rodar('mestre', 'comando', entregar('mpb', { ficha: id, valor: 12 }))), /\+12 MPB\. \*\*MPB:\*\* 2/);
   });
 });
