@@ -1,6 +1,7 @@
 'use strict';
 // Avalia a AST do parser. Cada nó vira um "resultado":
 //   { kind:'number', value, display }
+//   { kind:'number', value, percent:true, points, display }  (10% -> value 0.1, points 10)
 //   { kind:'dice',   value, entries:[{v,dropped,crit}], fate, notation, display }
 // Repeat (X#A) devolve { kind:'repeat', items:[resultados] }.
 
@@ -148,6 +149,44 @@ function evaluate(ast, opts = {}) {
     return { kind: 'number', value, decimal, display };
   }
 
+  // Remove o ruído de ponto flutuante (ex.: 11.000000000000002 -> 11).
+  const clean = (v) => Number(v.toPrecision(15));
+  function percentResult(points, display) {
+    if (!Number.isFinite(points)) throw new RollError('Resultado fora dos limites numéricos.');
+    const p = clean(points);
+    return { kind: 'number', value: p / 100, percent: true, points: p, display };
+  }
+
+  // Contas em que pelo menos um lado é porcentagem:
+  //   A + 10% e A - 10%  -> aumenta/diminui A em 10%      A * 10% e 10% de A -> 10% de A
+  //   10% + 5%, 10% / 2  -> continuam sendo porcentagem
+  function evalPercent(op, L, R) {
+    const display = `${L.display} ${op} ${R.display}`;
+    const amount = (value) => {
+      const v = clean(value);
+      const decimal = !!((!L.percent && L.decimal) || (!R.percent && R.decimal));
+      return numberResult(v, decimal || !Number.isInteger(v), display);
+    };
+    const both = L.percent && R.percent;
+    if (op === '+' || op === '-') {
+      const sign = op === '+' ? 1 : -1;
+      if (both) return percentResult(L.points + sign * R.points, display);
+      if (R.percent) return amount(L.value + sign * (L.value * R.points / 100));
+      return amount(L.value + sign * R.value);
+    }
+    if (op === '*' || op === 'de') {
+      if (both) return percentResult(L.points * R.points / 100, display);
+      return amount(L.percent ? L.points * R.value / 100 : L.value * R.points / 100);
+    }
+    if (op === '/') {
+      if (R.value === 0) throw new RollError('Divisão por zero.');
+      if (both) return amount(L.points / R.points);
+      return L.percent ? percentResult(L.points / R.value, display) : amount(L.value * 100 / R.points);
+    }
+    if (COMPARE_OPS.includes(op) && both) return null; // mesma unidade: comparação normal
+    throw new RollError(`Porcentagem não funciona com ${op}. Use o número sem o %.`);
+  }
+
   function evalBinary(node) {
     const { op } = node;
 
@@ -155,6 +194,7 @@ function evaluate(ast, opts = {}) {
     if (COMPARE_OPS.includes(op)) {
       if (isCompare(node.left) || isCompare(node.right)) throw new RollError('Comparação precisa ser o último operador.');
       const L = evalNode(node.left), R = evalNode(node.right);
+      if (L.percent || R.percent) evalPercent(op, L, R); // avisa se só um lado for %
       const a = L.value, b = R.value;
       const ok = op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : a === b;
       return numberResult(ok ? 1 : 0, false, `${L.display} ${op} ${R.display}`);
@@ -162,6 +202,7 @@ function evaluate(ast, opts = {}) {
 
     if (isCompare(node.left) || isCompare(node.right)) throw new RollError('Comparação precisa ser o último operador.');
     const L = evalNode(node.left), R = evalNode(node.right);
+    if (L.percent || R.percent) return evalPercent(op, L, R);
 
     const decimal = !!(L.decimal || R.decimal);
     if (op === '+') return numberResult(L.value + R.value, decimal, `${L.display} + ${R.display}`);
@@ -207,6 +248,7 @@ function evaluate(ast, opts = {}) {
       };
       case 'Dice': return evalDice(node);
       case 'Paren': { const r = evalNode(node.expr); return Object.assign({}, r, { display: `(${r.display})` }); }
+      case 'Percent': { const r = evalNode(node.expr); return percentResult(r.value, `${r.display}%`); }
       case 'Binary': return evalBinary(node);
       case 'Repeat': throw new RollError('O # só funciona no começo da expressão (ex.: 6#4d6dl1).');
       default: throw new RollError('Nó desconhecido: ' + node.type);

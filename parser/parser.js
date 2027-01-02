@@ -7,7 +7,7 @@
 // Nós da AST:
 //   Number {value}                         Paren  {expr}
 //   Dice   {count, sides, mods[]}          Binary {op, left, right}
-//   Repeat {count, body}
+//   Repeat {count, body}                 Percent {expr}  (10%, (5+5)%)
 //
 // O que sobra depois da expressão ("3d6 STR" -> "STR") vira o rótulo (label).
 
@@ -62,6 +62,20 @@ function parseLeading(src) {
     return mods;
   }
 
+  // "%" colado no número ou no parêntese; "20% de 500" vira uma multiplicação.
+  function withPercent(node) {
+    if (src[pos] !== '%') return node;
+    pos++; lastEnd = pos;
+    const percent = { type: 'Percent', expr: node };
+    const de = sticky(/\s+de\s+/y);
+    if (!de) return percent;
+    const save = pos;
+    pos += de[0].length;
+    const right = attempt(perDie);
+    if (right === undefined) { pos = save; return percent; } // "10% de dano": "de dano" é rótulo
+    return { type: 'Binary', op: 'de', left: percent, right };
+  }
+
   function primary() {
     ws();
     let m;
@@ -72,7 +86,7 @@ function parseLeading(src) {
       ws();
       if (src[pos] !== ')') fail('Esperava ")"');
       pos++; lastEnd = pos;
-      return { type: 'Paren', expr };
+      return withPercent({ type: 'Paren', expr });
     }
 
     // Burning Wheel: B5, G3!, W2  ->  Xd6 >> Y  (B=4, G=3, W=2)
@@ -103,12 +117,12 @@ function parseLeading(src) {
       const decimal = /[.,]/.test(m[0]);
       const value = Number(m[0].replace(',', '.'));
       if (!Number.isFinite(value)) fail('Número fora dos limites.');
-      return {
+      return withPercent({
         type: 'Number',
         value,
         decimal,
         raw: m[0]
-      };
+      });
     }
 
     return fail('Expressão inesperada');
@@ -201,7 +215,8 @@ function hasDice(ast) {
   if (!ast) return false;
   switch (ast.type) {
     case 'Dice': return true;
-    case 'Paren': return hasDice(ast.expr);
+    case 'Paren':
+    case 'Percent': return hasDice(ast.expr);
     case 'Binary': return hasDice(ast.left) || hasDice(ast.right);
     case 'Repeat': return hasDice(ast.body);
     default: return false;

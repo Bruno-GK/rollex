@@ -3,6 +3,7 @@
 const ARROW = '⟵';
 
 function formatTotal(result) {
+  if (result.percent) return `${String(Number(result.points.toFixed(2))).replace('.', ',')}%`;
   if (result.decimal || !Number.isInteger(result.value)) return result.value.toFixed(1).replace('.', ',');
   return String(result.value);
 }

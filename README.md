@@ -35,6 +35,8 @@ Conversa comum é ignorada em silêncio. O Rollex responde à mensagem original 
 | `ns` | não ordena (`4d6ns`, `4d6!ns`) |
 | `dF` · `XdF` | Fate: -1, 0, +1 mostrados como `-`, `0`, `+` |
 | `A+B` `A-B` `A*B` `A/B` `(E)` | matemática, parênteses e decimais com vírgula ou ponto (`1,5+2.25` → `3,8`) |
+| `A+Z%` `A-Z%` | aumenta/diminui A em Z% (`r200+10%` → `220`, `(2d6+4)-50%`); vale sobre tudo que vem antes |
+| `Z% de A` `A*Z%` | Z% de A (`r20% de 500` → `100`). O `%` vem colado no número; não vale em comparações, `<<` `>>` nem `++` `--` |
 | `A++B` · `A--B` | soma/subtrai de **cada dado** (`4d6--2`) |
 | `A<<B` · `A>>B` | conta dados ≤ B / ≥ B (`10d6>>4`) |
 | `A<B` `A<=B` `A>B` `A>=B` `A=B` | comparação (1 ou 0); precisa ser o **último** operador |

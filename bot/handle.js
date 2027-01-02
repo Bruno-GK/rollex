@@ -21,6 +21,7 @@ const HELP_TEXT = [
   '`4d20` · `3d6 STR` · `d20+5 acertar o orc` · `I [d20+5 acertar] for [2d6+5 fogo]` · `6#4d6dl1` · `r6+6`',
   'Explosão `d6!` `d6!5` · sem ordenar `4d6ns` · Fate `4dF` · drop `4d6dl1` `4d6dh1` · keep `4d6kh3` `4d6kl3`',
   'Crit `d20c19` · por dado `4d6--2` · contar `10d6>>4` `10d6<<3` · Burning Wheel `B5` `G3!` · aro `2d6daro`',
+  'Porcentagem `r200+10%` · `r200-10%` · `r20% de 500` · `1d20+10%`',
   'Limites: no máximo 10000 dados por expressão, em lotes; sem dados de 1 lado.'
 ].join('\n');
 

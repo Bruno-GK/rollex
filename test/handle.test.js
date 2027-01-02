@@ -20,6 +20,12 @@ test('matemática pura só com prefixo r', () => {
   assert.strictEqual(run('6+6'), null);
   assert.strictEqual(run('r6+6'), '12 ⟵ 6 + 6');
 });
+test('porcentagem: sem dados precisa do prefixo r, como o resto da matemática', () => {
+  assert.strictEqual(run('r200+10%'), '220 ⟵ 200 + 10%');
+  assert.strictEqual(run('r20% de 500'), '100 ⟵ 20% de 500');
+  assert.strictEqual(run(`<@${BOT}> 200-10%`), '180 ⟵ 200 - 10%');
+  for (const msg of ['200+10%', '100% certeza', '20% de 500', 'd%', '3d6%', 'r10%3']) assert.strictEqual(run(msg), null, msg);
+});
 test('inline: um e vários colchetes, com rótulo', () => {
   const out = run('I [d20+5 swing at the orc] for [2d6+5 fire damage]');
   const lines = out.split('\n');
